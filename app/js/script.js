@@ -1,5 +1,23 @@
+import {
+    getTodayString,
+    extractYouTubeId,
+    getSafeHttpUrl,
+    isValidYouTubeId
+} from "./utils.js";
+
+import {
+    fetchChildrenFolders,
+    fetchFolder,
+    fetchChildrenItems,
+    createFolder,
+    updateFolder,
+    deleteFolderById,
+    createItem,
+    updateItem,
+    deleteItemById
+} from "./api.js";
+
 document.addEventListener("DOMContentLoaded", () => {
-    console.log("script.js loaded");
     const folderListSection = document.getElementById("folder-list-section");
     const homeEllipsis = document.getElementById("home-ellipsis");
     const rootFolderWrapper = folderListSection.querySelector(".wrapper");
@@ -284,24 +302,27 @@ document.addEventListener("DOMContentLoaded", () => {
             alert("Please fill in a folder name");
             return;
         }
-
-        const folder = {
-            name: name,
-            date: date
-        };
         
-		let success;
-        if (editingFolderId !== null) {
-            success = await updateFolder(folder); 
-        } else {
-            success = await createNewFolder(folder);
+		try {
+            if (editingFolderId !== null) {
+                await updateFolder(editingFolderId, {
+                    name: name,
+                    date: date
+                });
+            } else {
+                await createFolder({
+                    parentId: currentFolderId,
+                    name: name,
+                    date: date,
+                    overallMemo: null
+                });
+            }
+        } catch (error) {
+            console.error("Failed to save folder");
+            alert("Failed to save folder.");
+            return;
         }
 
-		if(!success) {
-			alert("Failed to save folder.");
-			return;
-		}
-        
         editFolderModal.classList.add("hidden");
         document.getElementById("folder-name").value = "";
         document.getElementById("date").value = "";
@@ -319,7 +340,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const date = document.getElementById("item-date").value || getTodayString();
         const memo = document.getElementById("item-memo").value || null;
 
-        const item = {
+        const itemData = {
             type: type,
             source: source,
             isbn: isbn,
@@ -334,31 +355,39 @@ document.addEventListener("DOMContentLoaded", () => {
                 alert("Invalid YouTube URL");
                 return;
             }
-            item.source = youtubeId;
-            item.isbn = null;
+            itemData.source = youtubeId;
+            itemData.isbn = null;
         } else if (type === "link") {
             const url = getSafeHttpUrl(source);
             if (url === null) {
                 alert("Invalid URL");
                 return;
             }
-            item.isbn = null;
-            item.source = url.href;
+            itemData.isbn = null;
+            itemData.source = url.href;
         } else if (type === "book") {
-            item.source = null;
+            itemData.source = null;
         }
 
-		let success;
-        if (editingItemId !== null) {
-            success = await updateItem(item);
-        } else {
-            success = await createNewItem(item);
+		try {
+            if (editingItemId !== null) {
+                await updateItem(editingItemId, itemData);
+            } else {
+                await createItem({
+                    folderId: currentFolderId,
+                    type: itemData.type,
+                    source: itemData.source,
+                    isbn: itemData.isbn,
+                    title: itemData.title,
+                    date: itemData.date,
+                    memo: itemData.memo
+                });
+            }
+        } catch (error) {
+            console.error("Failed to save item.");
+            alert("Failed to save item.");
+            return;
         }
-
-		if(!success) {
-			alert("Failed to save item. Please try again.");
-			return;
-		}
 
 		editingItemId = null;
         editItemModal.classList.add("hidden");
@@ -421,55 +450,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     }
 
-    async function updateFolder(folder) {
-        try {
-			const response = await fetch(`/api/folders/${editingFolderId}`, {
-            	method: "PATCH",
-	            headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({
-            	    name: folder.name,
-                	date: folder.date
-                })
-    	    });
-
-	        const result = await response.json();
-
-	        if (!response.ok) {
-    	        console.error(result.error);
-        	    return false;
-        	}
-
-	        console.log("update successfully: ", result);
-    	    editingFolderId = null;
-			return true;
-		} catch (error) {
-			console.error("Failed to update folder:", error);
-			return false;
-		}
-    }
-
-    async function saveOverallMemo() {
+    async function saveOverallMemo() { 
         if (currentFolderId === null) return true;
 
         try {
-            const response = await fetch(
-                `/api/folders/${currentFolderId}`,
-                {
-                    method: "PATCH",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        overallMemo: overallMemo.value
-                    })
-                }
-            );
-
-            if (!response.ok) {
-                console.error("Failed to save memo:", response.status);
-                return false;
-            }
-
+            await updateFolder(currentFolderId, {
+                overallMemo: overallMemo.value
+            });
             return true;
         } catch (error) {
             console.error("Failed to save memo:", error);
@@ -488,18 +475,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		try {
 			clearTimeout(memoSaveTimer);
 
-			const response = await fetch(`/api/folders/${editingFolderId}`, {
-				method: "DELETE"
-			});
-
-			const result = await response.json();
-
-			if (!response.ok) {
-				console.error(result.error);
-				return;
-			}
-
-			console.log("delete successfully:", result);
+			await deleteFolderById(editingFolderId);
 
 			editingFolderId = null;
 			folderMenu.classList.add("hidden");
@@ -560,26 +536,12 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!confirmed) return;
 
 		try {
-    	    const response = await fetch(
-            `/api/items/${editingItemId}`,
-            {
-                method: "DELETE"
-            }
-        	);
+            await deleteItemById(editingItemId);
 
-	        const result = await response.json();
-
-    	    if (!response.ok) {
-        	    console.error(result.error);
-            	return;
-        	}
-
-	        console.log("delete item successfully:", result);
-
-    	    editingItemId = null;
-        	itemMenu.classList.add("hidden");
+            editingItemId = null;
+            itemMenu.classList.add("hidden");
     
-	        await renderOverall(currentFolderId);
+            await renderOverall(currentFolderId);
 		} catch (error) {
 			console.error("Failed to delete item:", error);
 			alert("Failed to delete item. Please try again.");
@@ -614,35 +576,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function loadRootFolders() {
         await renderOverall(null);
-    }
-
-    async function fetchChildrenFolders(parentId) {
-        const url = parentId === null 
-            ? "/api/folders/root"
-            : `/api/folders/${parentId}/children`
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error("Failed to fetch folders");
-        }
-
-        return await response.json();
-    }
-
-    async function fetchFolder(id) {
-        const response = await fetch(`/api/folders/${id}`);
-        if (!response.ok) {
-            throw new Error("Failed to fetch a folder");
-        }
-        return await response.json();
-    }
-
-    async function fetchChildrenItems(folderId) {
-        const response = await fetch(`/api/items/${folderId}/children`);
-        if (!response.ok) {
-            throw new Error("Failed to fetch items");
-        }
-
-        return await response.json();
     }
 
     async function importData() {
@@ -731,49 +664,6 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    function getTodayString() {
-        const date = new Date();
-        const y = date.getFullYear();
-        const m = String(date.getMonth()+1).padStart(2, "0");
-        const d = String(date.getDate()).padStart(2, "0");
-        return `${y}-${m}-${d}`;
-    }
-
-    function extractYouTubeId (url) {
-        const regex = [
-            /youtu\.be\/([a-zA-Z0-9_-]{11})/,
-            /youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/,
-            /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/
-        ]
-
-        if (url === null || url === undefined) {
-            return null;
-        }
-
-        for (const pattern of regex) {
-            const match = url.match(pattern);
-            if (match) return match[1];
-        }
-
-        return null;
-    }
-
-    function getSafeHttpUrl(value) {
-        try {
-            const url = new URL(value);
-            if (url.protocol !== "http:" && url.protocol !== "https:") {
-                return null;
-            }
-            return url;
-        } catch {
-            return null;
-        }
-    }
-
-    function isValidYouTubeId(value) {
-        return /^[a-zA-Z0-9_-]{11}$/.test(value);
-    }
-
     function createDefaultFavicon() {
         const wrapper = document.createElement("div");
         wrapper.className = "favicon";
@@ -811,95 +701,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
         wrapper.appendChild(img);
         return wrapper;
-    }
-
-    async function createNewFolder(folder) {
-		try {
-			const response = await fetch("/api/folders", {
-	            method: "POST",
-    	        headers: { "Content-Type": "application/json" },
-	            body: JSON.stringify({
-    	            parentId: currentFolderId,
-        	        name: folder.name,
-            	    date: folder.date,
-                	overallMemo: null
-            	})
-        	});
-
-	        const result = await response.json();
-
-    	    if (!response.ok) {
-				console.error("Failed to create folder:", response.status,result);
-				return false;
-			}
-
-	        console.log("create successfully: ", result);
-			return true;
-		} catch (error) {
-			console.error("Failed to create folder:", error);
-			return false;
-		}
-        
-    }
-
-    async function createNewItem(item) {
-		try {
-			const response = await fetch("/api/items", {
-				method: "POST",
-				headers: {"Content-Type": "application/json"},
-				body: JSON.stringify({
-					folderId: currentFolderId,
-					type: item.type,
-					source: item.source,
-					isbn: item.isbn,
-					title: item.title,
-					date: item.date,
-					memo: item.memo,
-				})
-			});
-			const result = await response.json();
-
-			if (!response.ok) {
-				console.error(result.error);
-				return false;
-			}
-
-			console.log("create item successfully: ", result);
-			return true;
-		} catch (error) {
-			console.error("Failed to create item:", error);
-			return false;
-		}
-    }
-
-    async function updateItem(item) {
-		try {
-			const response = await fetch(`/api/items/${editingItemId}`, {
-				method: "PATCH",
-				headers: {"Content-Type": "application/json"},
-				body: JSON.stringify({
-					type: item.type,
-					source: item.source,
-					isbn: item.isbn,
-					title: item.title,
-					date: item.date,
-					memo: item.memo
-				})
-			});
-
-			const result = await response.json();
-
-			if (!response.ok) {
-				console.error(result.error);
-				return false;
-			}
-
-			console.log("update item successfully:", result);
-			return true;
-		} catch (error) {
-			console.error("Failed to update item", error);
-			return false;
-		}
     }
 
     function resetItemForm() {
